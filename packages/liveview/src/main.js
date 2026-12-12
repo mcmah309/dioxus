@@ -13,7 +13,7 @@ class IPC {
     window.interpreter.initialize(root);
     window.interpreter.liveview = true;
     window.interpreter.ipc = this;
-    const ws = new WebSocket(WS_ADDR);
+    const ws = __dioxusCreateLiveViewSocket(WS_ADDR);
     ws.binaryType = "arraybuffer";
     let pingInterval;
 

@@ -98,6 +98,14 @@ fn handle_edits_code() -> String {
 /// interpreter_glue("ws://localhost:8080/api/liveview");
 /// ```
 pub fn interpreter_glue(url_or_path: &str) -> String {
+    interpreter_glue_with_socket(url_or_path, "url => new WebSocket(url)")
+}
+
+/// Inject the interpreter with a caller-supplied WebSocket factory expression.
+///
+/// The expression is trusted JavaScript embedded in the page. Its return value
+/// must implement the WebSocket interface used by LiveView.
+pub fn interpreter_glue_with_socket(url_or_path: &str, socket_factory: &str) -> String {
     // If the url starts with a `/`, generate glue which reuses current host
     let get_ws_url = if url_or_path.starts_with('/') {
         r#"
@@ -125,6 +133,7 @@ pub fn interpreter_glue(url_or_path: &str) -> String {
     }}
 
     var WS_ADDR = __dioxusGetWsUrl("{url_or_path}");
+    var __dioxusCreateLiveViewSocket = {socket_factory};
     {handle_edits}
 </script>
     "#
