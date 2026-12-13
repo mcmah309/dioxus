@@ -114,6 +114,19 @@ impl Timeline {
             last_visited: self.current_index,
         }
     }
+
+    /// Encode every value as a JavaScript literal, including quotes in browser URLs.
+    fn history_script(&self, method: &str, state: State) -> String {
+        let state = serde_json::to_string(&state).expect("serializable state");
+        let route = serde_json::to_string(self.current_route()).expect("serializable route");
+        let session = serde_json::to_string(&self.session()).expect("serializable session");
+        format!(
+            r#"
+            history.{method}({state}, "", {route});
+            sessionStorage.setItem("liveview", JSON.stringify({session}));
+            "#
+        )
+    }
 }
 
 impl LiveviewHistory {
@@ -168,37 +181,18 @@ impl LiveviewHistory {
                         ),
                         Action::Push(route) => {
                             let mut timeline = timeline.lock().expect("unpoisoned mutex");
-                            let state = timeline.push(route.clone());
-                            let state = serde_json::to_string(&state).expect("serializable state");
-                            let session = serde_json::to_string(&timeline.session())
-                                .expect("serializable session");
-                            create_eval(&format!(
-                                r#"
-                                // this does not trigger a PopState event
-                                history.pushState({state}, "", "{route}");
-                                sessionStorage.setItem("liveview", '{session}');
-                            "#
-                            ))
+                            let state = timeline.push(route);
+                            create_eval(&timeline.history_script("pushState", state))
                         }
                         Action::Replace(route) => {
                             let mut timeline = timeline.lock().expect("unpoisoned mutex");
-                            let state = timeline.replace(route.clone());
-                            let state = serde_json::to_string(&state).expect("serializable state");
-                            let session = serde_json::to_string(&timeline.session())
-                                .expect("serializable session");
-                            create_eval(&format!(
-                                r#"
-                                // this does not trigger a PopState event
-                                history.replaceState({state}, "", "{route}");
-                                sessionStorage.setItem("liveview", '{session}');
-                            "#
-                            ))
+                            let state = timeline.replace(route);
+                            create_eval(&timeline.history_script("replaceState", state))
                         }
-                        Action::External(url) => create_eval(&format!(
-                            r#"
-                                location.href = "{url}";
-                            "#
-                        )),
+                        Action::External(url) => {
+                            let url = serde_json::to_string(&url).expect("serializable URL");
+                            create_eval(&format!("location.href = {url};"))
+                        }
                     };
                 }
             }
@@ -227,20 +221,15 @@ impl LiveviewHistory {
                         )
                         .expect("serializable state");
                     let mut timeline = timeline.lock().expect("unpoisoned mutex");
-                    let state = timeline.init(route.clone(), state, session, depth);
-                    let state = serde_json::to_string(&state).expect("serializable state");
-                    let session =
-                        serde_json::to_string(&timeline.session()).expect("serializable session");
+                    let state = timeline.init(route, state, session, depth);
+                    let replace = timeline.history_script("replaceState", state);
 
                     // Call the updater callback
                     (updater.read().unwrap())();
 
                     create_eval(&format!(
                         r#"
-                        // this does not trigger a PopState event
-                        history.replaceState({state}, "", "{route}");
-                        sessionStorage.setItem("liveview", '{session}');
-
+                        {replace}
                         window.addEventListener("popstate", (event) => {{
                           dioxus.send([
                             document.location.pathname + document.location.search + document.location.hash,
@@ -259,18 +248,8 @@ impl LiveviewHistory {
                     let (route, state) = serde_json::from_value::<(String, Option<State>)>(event)
                         .expect("serializable state");
                     let mut timeline = timeline.lock().expect("unpoisoned mutex");
-                    let state = timeline.update(route.clone(), state);
-                    let state = serde_json::to_string(&state).expect("serializable state");
-                    let session =
-                        serde_json::to_string(&timeline.session()).expect("serializable session");
-
-                    let _ = create_eval(&format!(
-                        r#"
-                        // this does not trigger a PopState event
-                        history.replaceState({state}, "", "{route}");
-                        sessionStorage.setItem("liveview", '{session}');
-                    "#
-                    ));
+                    let state = timeline.update(route, state);
+                    let _ = create_eval(&timeline.history_script("replaceState", state));
 
                     // Call the updater callback
                     (updater.read().unwrap())();
